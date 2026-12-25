@@ -1,5 +1,11 @@
 # OpenStor Charts
 
+<div align="center">
+
+[![OpenStor Charts banner](./.github/openstor-charts-banner.svg)](https://github.com/openstor/charts)
+
+</div>
+
 Helm charts for [OpenStor](https://github.com/openstor/openstor). The chart deploys
 the OpenStor server in a single namespace: one StatefulSet, one headless Service for
 stable pod DNS, one client Service, and optional PodDisruptionBudget.
