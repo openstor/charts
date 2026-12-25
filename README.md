@@ -6,7 +6,7 @@
 
 </div>
 
-Helm charts for [OpenStor](https://github.com/openstor/openstor). The chart deploys
+Helm charts for [OpenStor](https://github.com/openstor/openstor). Full documentation is published at [openstor.dev/topics/charts/](https://openstor.dev/topics/charts/). The chart deploys
 the OpenStor server in a single namespace: one StatefulSet, one headless Service for
 stable pod DNS, one client Service, and optional PodDisruptionBudget.
 
