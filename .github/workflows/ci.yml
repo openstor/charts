@@ -1,0 +1,48 @@
+name: Chart CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Lint and render
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.16.4
+      - name: Lint
+        run: helm lint charts/openstor --set auth.existingSecret=openstor-root
+      - name: Render distributed default
+        run: helm template test charts/openstor --set auth.existingSecret=openstor-root > /dev/null
+      - name: Render multi-drive multi-pool with TLS
+        run: >
+          helm template test charts/openstor
+          --set auth.existingSecret=openstor-root
+          --set server.replicas=4
+          --set server.pools=2
+          --set server.drivesPerNode=4
+          --set tls.enabled=true
+          --set tls.existingSecret=openstor-tls
+          > /dev/null
+      - name: Render single-node FS
+        run: >
+          helm template test charts/openstor
+          --set auth.existingSecret=openstor-root
+          --set server.replicas=1
+          --set persistence.enabled=false
+          > /dev/null
+      - name: Reject invalid erasure topology
+        run: |
+          if helm template test charts/openstor --set auth.existingSecret=openstor-root --set server.replicas=2 > /dev/null 2>&1; then
+            echo "expected invalid topology to fail" >&2
+            exit 1
+          fi

@@ -1,0 +1,142 @@
+# OpenStor Charts
+
+Helm charts for [OpenStor](https://github.com/openstor/openstor). The chart deploys
+the OpenStor server in a single namespace: one StatefulSet, one headless Service for
+stable pod DNS, one client Service, and optional PodDisruptionBudget.
+
+It is intentionally not a Kubernetes operator: OpenStor has static endpoint lists,
+no CRDs, and its data layout lives on the drives. It also does not bundle the
+[OpenStor Migrator](https://github.com/openstor/migrator); see [Migration](#migration).
+
+## Install
+
+Create the root credentials Secret first. OpenStor requires the same saved root
+credentials on every server and across restarts; the chart never generates or rotates
+them.
+
+```sh
+kubectl create namespace openstor
+kubectl -n openstor create secret generic openstor-root \
+  --from-literal=OPENSTOR_ROOT_USER=openstor \
+  --from-literal=OPENSTOR_ROOT_PASSWORD='change-me'
+```
+
+Install from the OCI registry:
+
+```sh
+helm install openstor oci://ghcr.io/openstor/charts/openstor \
+  --namespace openstor \
+  --set auth.existingSecret=openstor-root
+```
+
+Or from a checkout:
+
+```sh
+helm install openstor ./charts/openstor \
+  --namespace openstor \
+  --set auth.existingSecret=openstor-root
+```
+
+The default values deploy a 4-node distributed Erasure cluster with one drive per node.
+
+## Topology
+
+There is no separate `single`/`distributed` mode. The OpenStor server derives the
+setup type from its endpoint arguments, and the chart renders them from three values:
+
+| Value | Meaning |
+| --- | --- |
+| `server.replicas` | Pods (nodes) per server pool |
+| `server.pools` | Number of OpenStor server pools |
+| `server.drivesPerNode` | Drives mounted into every pod |
+
+- `pools=1, replicas=1, drivesPerNode=1` renders the local path `/data` (single-node FS).
+- Any other combination renders `http(s)://<release>-{begin...end}.<release>-headless.<ns>.svc.<clusterDomain>:9000/data` per pool, with `/data/{0...N-1}` when `drivesPerNode > 1`.
+- Total StatefulSet replicas is `pools * replicas`; pool `i` owns the contiguous pod
+  index range `[i*replicas, (i+1)*replicas-1]`.
+- Each pool must have between 4 and 16 drives per erasure set; the chart fails closed
+  on combinations the server cannot initialize.
+
+Example, 4 nodes with 4 drives each:
+
+```yaml
+server:
+  replicas: 4
+  pools: 1
+  drivesPerNode: 4
+persistence:
+  size: 2Ti
+```
+
+### Pool immutability and capacity expansion
+
+An initialized server pool's endpoint count, order and drive layout are recorded on
+the drives. **Never change `server.replicas` or `server.drivesPerNode` for an existing
+pool.** To add capacity, append a new pool while keeping every existing pool's values
+unchanged:
+
+```yaml
+server:
+  replicas: 4        # pods per pool, unchanged for existing pools
+  pools: 2           # pool 0: pods 0..3, pool 1: pods 4..7
+  drivesPerNode: 4   # unchanged for existing pools
+```
+
+Restart all pods afterwards so every node receives the complete endpoint list. That
+restart is a planned maintenance operation; the chart does not claim zero downtime.
+
+## Storage and data safety
+
+- Persistent drives use `volumeClaimTemplates` (`data-0..N-1`) with `persistence.enabled: true` (default).
+- `persistentVolumeClaimRetentionPolicy` is `Retain` for both deletion and scale-down, so
+  `helm uninstall` leaves the data volumes in place.
+- Set `persistence.enabled: false` only for disposable test deployments; it uses `emptyDir`
+  and loses data when a pod is removed.
+
+## TLS
+
+```yaml
+tls:
+  enabled: true
+  existingSecret: openstor-tls   # keys: public.crt, private.key (optional CAs/)
+```
+
+The Secret is mounted at `/etc/openstor/certs`. Every pod needs a certificate valid for
+its pod DNS name, typically a wildcard certificate. Endpoint arguments and probes switch
+to HTTPS automatically.
+
+## Upgrades
+
+`updateStrategy.type` defaults to `OnDelete`. OpenStor requires the same version on all
+participating nodes and documents no rolling upgrade procedure for distributed
+deployments, so treat version changes as planned maintenance and delete pods one at a
+time. Set `updateStrategy.type=RollingUpdate` only if you have verified that it is safe
+for your topology.
+
+Health endpoints used by the probes:
+
+- `/openstor/health/live` (startup and liveness)
+- `/openstor/health/ready` (readiness)
+
+They report process health only. Use `/openstor/health/cluster` and
+`/openstor/health/cluster/read` for distributed quorum checks.
+
+## Migration
+
+This chart deploys only the server. Migrating existing MinIO data is a whole-cluster,
+offline operation performed by the standalone AGPL-3.0 `migrator` tool before the server
+starts. Because the migrator requires all source drives in one process, a per-pod
+`initContainer` cannot perform a multi-node conversion; run the migrator offline or as a
+dedicated one-shot Job that mounts all source volumes, following the migrator
+repository's runbook. The migrator already refuses to convert any drive that contains
+`.openstor.sys`, so already-converted data cannot be converted twice.
+
+## Development
+
+```sh
+helm lint charts/openstor --set auth.existingSecret=openstor-root
+helm template test charts/openstor --set auth.existingSecret=openstor-root
+```
+
+Chart versions are released from tags `v<major>.<minor>.<patch>` and pushed to
+`oci://ghcr.io/openstor/charts`.

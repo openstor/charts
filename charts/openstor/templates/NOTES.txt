@@ -1,0 +1,39 @@
+OpenStor is being deployed in namespace {{ .Release.Namespace }}.
+
+Topology:
+  pools:           {{ .Values.server.pools }}
+  pods per pool:   {{ .Values.server.replicas }}
+  drives per pod:  {{ .Values.server.drivesPerNode }}
+  total pods:      {{ mul (int .Values.server.pools) (int .Values.server.replicas) }}
+  scheme:          {{ include "openstor.scheme" . }}
+
+S3 endpoint (in-cluster):
+  {{ include "openstor.scheme" . }}://{{ include "openstor.fullname" . }}.{{ .Release.Namespace }}.svc.{{ .Values.clusterDomain }}:{{ .Values.service.port }}
+
+Health probes:
+  liveness/startup: /openstor/health/live
+  readiness:        /openstor/health/ready
+  These report process health only; use /openstor/health/cluster or
+  /openstor/health/cluster/read for distributed quorum checks.
+
+Root credentials:
+  Supplied through Secret "{{ .Values.auth.existingSecret }}" with keys
+  OPENSTOR_ROOT_USER and OPENSTOR_ROOT_PASSWORD. Every server in the
+  deployment must keep using the same saved credentials.
+
+Growing capacity:
+  An initialized server pool cannot be resized. To add capacity, append a new
+  pool by increasing server.pools; keep existing pools' replica and drive
+  counts unchanged. Restarting all pods to pick up the new endpoint list is a
+  planned maintenance operation.
+
+Upgrades:
+  updateStrategy is {{ .Values.updateStrategy.type }} by default because there is
+  no documented zero-downtime rolling upgrade for distributed deployments.
+  Delete pods one at a time during a maintenance window instead of assuming
+  "helm upgrade" is a safe rolling restart.
+
+Migration:
+  This chart deploys only the server. Migrating existing MinIO data requires
+  the standalone OpenStor Migrator and an offline, whole-cluster procedure
+  before the server starts; see the migrator documentation.

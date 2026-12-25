@@ -1,0 +1,205 @@
+{{- include "openstor.validateTopology" . -}}
+{{- $fullname := include "openstor.fullname" . -}}
+{{- $headless := include "openstor.headlessServiceName" . -}}
+{{- $scheme := include "openstor.scheme" . -}}
+{{- $replicas := int .Values.server.replicas -}}
+{{- $pools := int .Values.server.pools -}}
+{{- $drives := int .Values.server.drivesPerNode -}}
+{{- $port := int .Values.server.port -}}
+{{- $mountPath := .Values.persistence.mountPath | default "/data" -}}
+{{- $singleFS := and (eq $pools 1) (eq $replicas 1) (eq $drives 1) -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $fullname }}
+  labels:
+    {{- include "openstor.labels" . | nindent 4 }}
+spec:
+  replicas: {{ mul $pools $replicas }}
+  serviceName: {{ $headless }}
+  podManagementPolicy: Parallel
+  updateStrategy:
+    {{- toYaml .Values.updateStrategy | nindent 4 }}
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  selector:
+    matchLabels:
+      {{- include "openstor.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "openstor.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if .Values.affinity }}
+      affinity:
+        {{- toYaml .Values.affinity | nindent 8 }}
+      {{- else }}
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    {{- include "openstor.selectorLabels" . | nindent 20 }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: openstor
+          image: {{ include "openstor.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - server
+            - --address
+            - ":{{ $port }}"
+            {{- if .Values.tls.enabled }}
+            - --certs-dir
+            - /etc/openstor/certs
+            {{- end }}
+            {{- range .Values.server.extraArgs }}
+            - {{ . | quote }}
+            {{- end }}
+            {{- if $singleFS }}
+            - {{ $mountPath | quote }}
+            {{- else }}
+            {{- range $i := until $pools }}
+            {{- $begin := mul $i $replicas }}
+            {{- $end := sub (add $begin $replicas) 1 }}
+            {{- $hostPattern := printf "%s-{%d...%d}.%s.%s.svc.%s" $fullname $begin $end $headless $.Release.Namespace $.Values.clusterDomain }}
+            {{- $drivePattern := $mountPath }}
+            {{- if gt $drives 1 }}
+            {{- $drivePattern = printf "%s/{0...%d}" $mountPath (sub $drives 1) }}
+            {{- end }}
+            - {{ printf "%s://%s:%d%s" $scheme $hostPattern $port $drivePattern | quote }}
+            {{- end }}
+            {{- end }}
+          env:
+            - name: OPENSTOR_ROOT_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "openstor.authSecretName" . }}
+                  key: OPENSTOR_ROOT_USER
+            - name: OPENSTOR_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "openstor.authSecretName" . }}
+                  key: OPENSTOR_ROOT_PASSWORD
+            {{- if .Values.server.domain }}
+            - name: OPENSTOR_DOMAIN
+              value: {{ .Values.server.domain | quote }}
+            {{- end }}
+            {{- with .Values.server.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: s3
+              containerPort: {{ $port }}
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /openstor/health/live
+              port: s3
+              scheme: {{ $scheme | upper }}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /openstor/health/ready
+              port: s3
+              scheme: {{ $scheme | upper }}
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /openstor/health/live
+              port: s3
+              scheme: {{ $scheme | upper }}
+            periodSeconds: 15
+            timeoutSeconds: 10
+            failureThreshold: 3
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            {{- if eq $drives 1 }}
+            - name: data-0
+              mountPath: {{ $mountPath }}
+            {{- else }}
+            {{- range $i := until $drives }}
+            - name: data-{{ $i }}
+              mountPath: {{ printf "%s/%d" $mountPath $i }}
+            {{- end }}
+            {{- end }}
+            {{- if .Values.tls.enabled }}
+            - name: certs
+              mountPath: /etc/openstor/certs
+              readOnly: true
+            {{- end }}
+      {{- if or .Values.tls.enabled (not .Values.persistence.enabled) }}
+      volumes:
+        {{- if .Values.tls.enabled }}
+        - name: certs
+          secret:
+            secretName: {{ include "openstor.tlsSecretName" . }}
+        {{- end }}
+        {{- if not .Values.persistence.enabled }}
+        {{- range $i := until $drives }}
+        - name: data-{{ $i }}
+          emptyDir: {}
+        {{- end }}
+        {{- end }}
+      {{- end }}
+  {{- if .Values.persistence.enabled }}
+  volumeClaimTemplates:
+    {{- range $i := until $drives }}
+    - metadata:
+        name: data-{{ $i }}
+        labels:
+          {{- include "openstor.selectorLabels" $ | nindent 10 }}
+      spec:
+        accessModes:
+          {{- toYaml $.Values.persistence.accessModes | nindent 10 }}
+        {{- with $.Values.persistence.storageClass }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $.Values.persistence.size | quote }}
+    {{- end }}
+  {{- end }}

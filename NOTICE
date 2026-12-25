@@ -1,0 +1,6 @@
+OpenStor Charts
+Copyright 2025-2026 The OpenStor Authors
+
+This product includes chart templates written for OpenStor. Deployment
+conventions were informed by the public drycc/storage and MinIO community
+Helm charts; no third-party chart source code is copied into this repository.

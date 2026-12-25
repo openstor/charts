@@ -1,0 +1,82 @@
+nameOverride: ""
+fullnameOverride: ""
+clusterDomain: cluster.local
+
+image:
+  repository: ghcr.io/openstor/openstor
+  # Defaults to .Chart.AppVersion. Pin a reviewed release tag or digest in production.
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+auth:
+  # Required. Existing Secret containing OPENSTOR_ROOT_USER and OPENSTOR_ROOT_PASSWORD.
+  # The chart never generates or rotates root credentials: every server in the
+  # deployment, and any later restart, must use the same saved credentials.
+  existingSecret: ""
+
+# OpenStor topology. There is no separate single/distributed mode: the server
+# derives the layout from its endpoint arguments.
+#
+# A server pool is a contiguous range of pods in the StatefulSet. An initialized
+# pool is immutable: its endpoint count, order and drive layout are recorded on
+# the drives. Grow capacity by appending a new pool (increase server.pools),
+# never by changing server.replicas or server.drivesPerNode of an existing pool.
+server:
+  # Pods per pool.
+  replicas: 4
+  # Number of OpenStor server pools (not Kubernetes availability zones).
+  pools: 1
+  # Drives mounted into every pod.
+  drivesPerNode: 1
+  port: 9000
+  # Optional virtual-host-style bucket access domain (OPENSTOR_DOMAIN).
+  domain: ""
+  extraArgs: []
+  extraEnv: []
+
+persistence:
+  # Persistent drives per pod. Set false only for disposable test deployments
+  # (uses emptyDir and loses data when a pod is removed).
+  enabled: true
+  storageClass: ""
+  accessModes:
+    - ReadWriteOnce
+  size: 100Gi
+  # Drive i is mounted at <mountPath> when drivesPerNode is 1, otherwise at
+  # <mountPath>/<i>.
+  mountPath: /data
+
+tls:
+  # Enable TLS for S3 and inter-node traffic. every pod needs a certificate valid
+  # for its pod DNS name, typically a wildcard certificate.
+  enabled: false
+  # Existing Secret with keys public.crt and private.key (optional CAs/).
+  existingSecret: ""
+
+service:
+  type: ClusterIP
+  port: 9000
+  annotations: {}
+
+podDisruptionBudget:
+  enabled: false
+  maxUnavailable: 1
+
+# OnDelete is the default because OpenStor has no documented rolling upgrade
+# procedure for distributed deployments; restart pods as a planned maintenance
+# operation. Set to RollingUpdate only when that is safe for your topology.
+updateStrategy:
+  type: OnDelete
+
+resources: {}
+nodeSelector: {}
+tolerations: []
+topologySpreadConstraints: []
+# When empty, a soft pod anti-affinity spreads pods across nodes.
+affinity: {}
+podAnnotations: {}
+podLabels: {}
+podSecurityContext: {}
+securityContext: {}
+terminationGracePeriodSeconds: 30

@@ -1,0 +1,17 @@
+{{- include "openstor.validateTopology" . -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "openstor.headlessServiceName" . }}
+  labels:
+    {{- include "openstor.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "openstor.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: s3
+      port: {{ .Values.server.port }}
+      targetPort: s3
+      protocol: TCP

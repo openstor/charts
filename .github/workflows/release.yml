@@ -1,0 +1,38 @@
+name: Release Chart
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  release:
+    name: Package and push chart
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.16.4
+      - name: Set chart version from tag
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          sed -i "s/^version: .*/version: ${version}/" charts/openstor/Chart.yaml
+      - name: Lint
+        run: helm lint charts/openstor --set auth.existingSecret=openstor-root
+      - name: Login to GHCR
+        run: |
+          set -euo pipefail
+          echo "${GITHUB_TOKEN}" | helm registry login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Package and push
+        run: |
+          set -euo pipefail
+          helm package charts/openstor --destination dist
+          helm push dist/openstor-*.tgz oci://ghcr.io/openstor/charts
