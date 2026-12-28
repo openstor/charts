@@ -145,7 +145,12 @@ helm template test charts/openstor --set auth.existingSecret=openstor-root
 ```
 
 Chart versions are released from tags `v<major>.<minor>.<patch>` and pushed to
-`oci://ghcr.io/openstor/charts`.
+`oci://ghcr.io/openstor/charts`. The release workflow pins `appVersion` to the
+latest published stable OpenStor release (`RELEASE.YYYY-MM-DDTHH-MM-SSZ`); a
+`workflow_dispatch` run with `chart_version` creates the tag when missing and
+can pass an explicit `server_tag`. Chart templates are not published as canary
+builds: use a released chart with `--set image.tag=canary` to test the latest
+server image, and the kind E2E workflow covers chart changes on every PR.
 
 ### End-to-end tests
 
