@@ -135,7 +135,7 @@ jobs:
           tmp="$(mktemp -d)"
           if helm pull oci://ghcr.io/openstor/charts/openstor \
             --version "${CHART_VERSION}" --destination "${tmp}" >/dev/null 2>&1; then
-            echo "chart version ${CHART_VERSION} is already published in ghcr.io/openstor/charts" >&2
+            echo "chart version ${CHART_VERSION} is already published at ghcr.io/openstor/charts/openstor" >&2
             exit 1
           fi
       - name: Package and push chart
@@ -147,6 +147,7 @@ jobs:
           mkdir -p dist
           helm package charts/openstor --destination dist
           test -f "dist/openstor-${CHART_VERSION}.tgz"
+          # helm push appends the chart name, producing ghcr.io/openstor/charts/openstor
           helm push "dist/openstor-${CHART_VERSION}.tgz" oci://ghcr.io/openstor/charts
       - name: Create GitHub release
         env:
