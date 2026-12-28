@@ -4,10 +4,25 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      chart_version:
+        description: "Chart SemVer MAJOR.MINOR.PATCH without leading v (creates tag v<version> if missing)"
+        required: true
+        type: string
+      server_tag:
+        description: "Optional published OpenStor stable release tag (RELEASE.YYYY-MM-DDTHH-MM-SSZ); defaults to latest"
+        required: false
+        default: ""
+        type: string
 
 permissions:
-  contents: read
+  contents: write
   packages: write
+
+concurrency:
+  group: release-chart-${{ inputs.chart_version || github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
   release:
@@ -15,24 +30,143 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: azure/setup-helm@v4
         with:
           version: v3.16.4
-      - name: Set chart version from tag
-        run: |
-          set -euo pipefail
-          version="${GITHUB_REF_NAME#v}"
-          sed -i "s/^version: .*/version: ${version}/" charts/openstor/Chart.yaml
-      - name: Lint
-        run: helm lint charts/openstor --set auth.existingSecret=openstor-root
-      - name: Login to GHCR
-        run: |
-          set -euo pipefail
-          echo "${GITHUB_TOKEN}" | helm registry login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
+      - name: Resolve release metadata
+        id: meta
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Package and push
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          INPUT_CHART_VERSION: ${{ inputs.chart_version }}
+          INPUT_SERVER_TAG: ${{ inputs.server_tag }}
+        run: python3 scripts/resolve_chart_release.py
+      - name: Ensure release tag
+        env:
+          CHART_TAG: ${{ steps.meta.outputs.chart_tag }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
+          if git rev-parse -q --verify "refs/tags/${CHART_TAG}" >/dev/null; then
+            existing="$(git rev-list -n 1 "refs/tags/${CHART_TAG}")"
+            if [ "$existing" != "$GITHUB_SHA" ]; then
+              echo "tag ${CHART_TAG} already exists at ${existing}, not ${GITHUB_SHA}" >&2
+              exit 1
+            fi
+            echo "tag ${CHART_TAG} already exists at ${GITHUB_SHA}"
+          else
+            if [ "$EVENT_NAME" != "workflow_dispatch" ]; then
+              echo "tag ${CHART_TAG} does not exist" >&2
+              exit 1
+            fi
+            git tag "${CHART_TAG}" "${GITHUB_SHA}"
+            git push origin "refs/tags/${CHART_TAG}"
+          fi
+      - name: Reject existing GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHART_TAG: ${{ steps.meta.outputs.chart_tag }}
+        run: |
+          set -euo pipefail
+          if gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${CHART_TAG}" >/dev/null 2>&1; then
+            echo "GitHub release ${CHART_TAG} already exists" >&2
+            exit 1
+          fi
+      - name: Update Chart.yaml
+        env:
+          CHART_VERSION: ${{ steps.meta.outputs.chart_version }}
+          SERVER_TAG: ${{ steps.meta.outputs.server_tag }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import re
+
+          path = pathlib.Path("charts/openstor/Chart.yaml")
+          text = path.read_text(encoding="utf-8")
+          text, count = re.subn(
+              r"(?m)^version: .*$", f"version: {os.environ['CHART_VERSION']}", text, count=1
+          )
+          if count != 1:
+              raise SystemExit("version field must occur exactly once in Chart.yaml")
+          text, count = re.subn(
+              r'(?m)^appVersion: .*$',
+              f'appVersion: "{os.environ["SERVER_TAG"]}"',
+              text,
+              count=1,
+          )
+          if count != 1:
+              raise SystemExit("appVersion field must occur exactly once in Chart.yaml")
+          path.write_text(text, encoding="utf-8")
+          PY
+      - name: Validate chart
+        env:
+          SERVER_TAG: ${{ steps.meta.outputs.server_tag }}
+        run: |
+          set -euo pipefail
+          helm lint charts/openstor --set auth.existingSecret=openstor-root
+          helm template test charts/openstor --set auth.existingSecret=openstor-root >/dev/null
+          helm template test charts/openstor \
+            --set auth.existingSecret=openstor-root \
+            --set server.replicas=4 \
+            --set server.pools=2 \
+            --set server.drivesPerNode=4 \
+            --set tls.enabled=true \
+            --set tls.existingSecret=openstor-tls \
+            >/dev/null
+          rendered="$(helm template test charts/openstor --set auth.existingSecret=openstor-root | grep -m1 'image:')"
+          echo "${rendered}"
+          echo "${rendered}" | grep -Fq "ghcr.io/openstor/openstor:${SERVER_TAG}"
+      - name: Login to GHCR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo "${GH_TOKEN}" | helm registry login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
+      - name: Reject existing chart version
+        env:
+          CHART_VERSION: ${{ steps.meta.outputs.chart_version }}
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          if helm pull oci://ghcr.io/openstor/charts/openstor \
+            --version "${CHART_VERSION}" --destination "${tmp}" >/dev/null 2>&1; then
+            echo "chart version ${CHART_VERSION} is already published in ghcr.io/openstor/charts" >&2
+            exit 1
+          fi
+      - name: Package and push chart
+        env:
+          CHART_VERSION: ${{ steps.meta.outputs.chart_version }}
+        run: |
+          set -euo pipefail
+          rm -rf dist
+          mkdir -p dist
           helm package charts/openstor --destination dist
-          helm push dist/openstor-*.tgz oci://ghcr.io/openstor/charts
+          test -f "dist/openstor-${CHART_VERSION}.tgz"
+          helm push "dist/openstor-${CHART_VERSION}.tgz" oci://ghcr.io/openstor/charts
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHART_TAG: ${{ steps.meta.outputs.chart_tag }}
+          CHART_VERSION: ${{ steps.meta.outputs.chart_version }}
+          SERVER_TAG: ${{ steps.meta.outputs.server_tag }}
+        run: |
+          set -euo pipefail
+          notes="${RUNNER_TEMP}/release-notes.md"
+          cat > "${notes}" <<EOF
+          OpenStor Helm chart ${CHART_TAG}.
+
+          Pinned OpenStor server release: ${SERVER_TAG}.
+
+          Install:
+
+              helm install openstor oci://ghcr.io/openstor/charts/openstor --version ${CHART_VERSION} --namespace openstor --set auth.existingSecret=openstor-root
+          EOF
+          gh release create "${CHART_TAG}" \
+            --verify-tag \
+            --title "${CHART_TAG}" \
+            --notes-file "${notes}"
