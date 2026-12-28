@@ -146,3 +146,32 @@ helm template test charts/openstor --set auth.existingSecret=openstor-root
 
 Chart versions are released from tags `v<major>.<minor>.<patch>` and pushed to
 `oci://ghcr.io/openstor/charts`.
+
+### End-to-end tests
+
+`.github/workflows/e2e.yml` creates a kind cluster with Podman on every pull
+request and runs the chart against the `canary` server image
+(`ghcr.io/openstor/openstor:canary`, which tracks the latest `main` build). Each
+matrix job covers one topology:
+
+- `single-node-fs`: FS layout with a PVC, survives pod restart
+- `distributed-erasure`: chart defaults (4 pods, 4-drive erasure set) plus PDB
+- `multi-pool`: 2 pools of 4 pods with separate endpoint ranges
+- `multi-drive-empty-dir`: 4 emptyDir drives per pod, heals after pod restart
+- `single-node-fs-tls`: HTTPS listener with a generated certificate Secret
+
+Every case verifies probes, rendered endpoint arguments and S3 data operations
+(bucket CRUD, multipart upload, copy, listing and post-restart reads). Run a case
+locally against kind with Podman:
+
+```sh
+systemd-run --scope --user -p Delegate=yes \
+  env KIND_EXPERIMENTAL_PROVIDER=podman kind create cluster --name openstor-e2e
+python3 -m pip install -r tests/e2e/requirements.txt
+IMAGE_TAG=canary tests/e2e/run.sh distributed-erasure
+```
+
+Rootful Podman works the same way (`sudo env KIND_EXPERIMENTAL_PROVIDER=podman
+kind create cluster ...`). `IMAGE_REPOSITORY`, `IMAGE_TAG`,
+`IMAGE_PULL_POLICY` and `PYTHON` can override the defaults for local testing.
+Evidence and failure diagnostics are written to `artifacts/e2e/<case>/`.
