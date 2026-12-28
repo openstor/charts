@@ -1,0 +1,99 @@
+name: Chart E2E
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: OpenStor server image tag to test
+        required: false
+        default: canary
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  kind-e2e:
+    name: Kind E2E (${{ matrix.case }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        case:
+          - single-node-fs
+          - distributed-erasure
+          - multi-pool
+          - multi-drive-empty-dir
+          - single-node-fs-tls
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.16.4
+      - name: Install kind and kubectl
+        uses: helm/kind-action@v1
+        with:
+          install_only: true
+          version: v0.33.0
+          kubectl_version: v1.37.1
+      - name: Prepare Podman runtime
+        run: |
+          set -euo pipefail
+          if ! command -v podman >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y podman
+          fi
+          podman --version
+          # kind's own Podman CI on Ubuntu installs dnsmasq for custom
+          # networks and a crun new enough for rootful node containers.
+          sudo apt-get update
+          sudo apt-get install -y dnsmasq
+          curl -fsSLo /tmp/crun \
+            https://github.com/containers/crun/releases/download/1.14.3/crun-1.14.3-linux-amd64
+          chmod +x /tmp/crun
+          sudo mv /tmp/crun /usr/bin/crun
+          crun --version | head -1
+      - name: Create kind cluster with Podman
+        run: |
+          set -euo pipefail
+          # CI uses rootful Podman via sudo (the same pattern as kind's own
+          # GitHub workflow), then copies the kubeconfig for runner-user steps.
+          KIND_BIN="$(command -v kind)"
+          sudo env PATH="$PATH" KIND_EXPERIMENTAL_PROVIDER=podman \
+            "$KIND_BIN" create cluster --name openstor-e2e --wait 180s
+          sudo mkdir -p "$HOME/.kube"
+          sudo cp /root/.kube/config "$HOME/.kube/config"
+          sudo chown -R "$USER:$USER" "$HOME/.kube"
+          kubectl config use-context kind-openstor-e2e
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install S3 client dependencies
+        run: python3 -m pip install --disable-pip-version-check -r tests/e2e/requirements.txt
+      - name: Run E2E case
+        env:
+          IMAGE_TAG: ${{ inputs.image_tag || 'canary' }}
+          E2E_CASE: ${{ matrix.case }}
+        run: tests/e2e/run.sh "$E2E_CASE"
+      - name: Upload E2E evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-${{ matrix.case }}
+          path: artifacts/e2e/${{ matrix.case }}
+          if-no-files-found: ignore
+      - name: Delete kind cluster
+        if: always()
+        run: |
+          KIND_BIN="$(command -v kind)"
+          sudo env PATH="$PATH" KIND_EXPERIMENTAL_PROVIDER=podman \
+            "$KIND_BIN" delete cluster --name openstor-e2e || true

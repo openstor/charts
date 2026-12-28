@@ -170,6 +170,8 @@ spec:
             - name: certs
               mountPath: /etc/openstor/certs
               readOnly: true
+            - name: certs-ca
+              mountPath: /etc/openstor/certs/CAs
             {{- end }}
       {{- if or .Values.tls.enabled (not .Values.persistence.enabled) }}
       volumes:
@@ -177,6 +179,8 @@ spec:
         - name: certs
           secret:
             secretName: {{ include "openstor.tlsSecretName" . }}
+        - name: certs-ca
+          emptyDir: {}
         {{- end }}
         {{- if not .Values.persistence.enabled }}
         {{- range $i := until $drives }}
