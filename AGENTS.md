@@ -16,6 +16,13 @@ This repository keeps the chart, `README.md`, and release tooling.
 - The chart must fail closed on invalid erasure topologies and missing required secrets.
 - Only reference images from the canonical registry (`ghcr.io/openstor/...`).
 
+## Release rules
+
+- Helm chart versions and tags are strict SemVer: `version: MAJOR.MINOR.PATCH` and tag `vMAJOR.MINOR.PATCH`. Never use OpenStor `RELEASE.*` timestamp tags as chart versions; Helm requires SemVer.
+- `appVersion` pins the matching published OpenStor server `RELEASE.YYYY-MM-DDTHH-MM-SSZ` release tag.
+- When asked to release without a version number, infer the next unused SemVer automatically from `Chart.yaml`, existing Git tags, and published OCI versions. Use a patch bump by default, a minor bump for backward-compatible chart additions, and a major bump for breaking chart changes. Update `Chart.yaml` before creating the tag.
+- Publish and verify the chart at `oci://ghcr.io/openstor/charts/openstor`. The GitHub release title and tag are the chart SemVer tag `vX.Y.Z`.
+
 ## Verification
 
 ```sh
