@@ -46,3 +46,7 @@ jobs:
             echo "expected invalid topology to fail" >&2
             exit 1
           fi
+      - name: Install chart render test dependencies
+        run: python3 -m pip install --disable-pip-version-check pyyaml
+      - name: Run chart render tests
+        run: python3 -m unittest discover -s tests/chart -p 'test_*.py' -v

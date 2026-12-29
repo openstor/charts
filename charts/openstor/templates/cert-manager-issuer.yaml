@@ -1,0 +1,67 @@
+{{- include "openstor.validateTLS" . -}}
+{{- if and .Values.tls.enabled .Values.tls.certManager.enabled }}
+{{- if not .Values.tls.certManager.issuerRef.name }}
+{{- if eq .Values.tls.certManager.mode "selfSigned" }}
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: {{ include "openstor.selfSignedIssuerName" . }}
+  labels:
+    {{- include "openstor.labels" . | nindent 4 }}
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ include "openstor.selfSignedCACertificateName" . }}
+  labels:
+    {{- include "openstor.labels" . | nindent 4 }}
+spec:
+  isCA: true
+  commonName: {{ default (include "openstor.selfSignedCACertificateName" .) .Values.tls.certManager.selfSigned.ca.commonName | quote }}
+  secretName: {{ include "openstor.selfSignedCASecretName" . }}
+  {{- with .Values.tls.certManager.selfSigned.ca.duration }}
+  duration: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.tls.certManager.selfSigned.ca.renewBefore }}
+  renewBefore: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.tls.certManager.selfSigned.ca.privateKey }}
+  privateKey:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  issuerRef:
+    name: {{ include "openstor.selfSignedIssuerName" . }}
+    kind: Issuer
+    group: cert-manager.io
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: {{ include "openstor.selfSignedCAIssuerName" . }}
+  labels:
+    {{- include "openstor.labels" . | nindent 4 }}
+spec:
+  ca:
+    secretName: {{ include "openstor.selfSignedCASecretName" . }}
+{{- else if eq .Values.tls.certManager.mode "acme" }}
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: {{ include "openstor.acmeIssuerName" . }}
+  labels:
+    {{- include "openstor.labels" . | nindent 4 }}
+spec:
+  acme:
+    email: {{ .Values.tls.certManager.acme.email | quote }}
+    server: {{ .Values.tls.certManager.acme.server | quote }}
+    privateKeySecretRef:
+      name: {{ include "openstor.acmePrivateKeySecretName" . }}
+    {{- with .Values.tls.certManager.acme.solvers }}
+    solvers:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

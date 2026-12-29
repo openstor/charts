@@ -52,7 +52,83 @@ tls:
   # for its pod DNS name, typically a wildcard certificate.
   enabled: false
   # Existing Secret with keys public.crt and private.key (optional CAs/).
+  # Mutually exclusive with tls.certManager.enabled.
   existingSecret: ""
+  # Optional cert-manager integration, disabled by default. Requires cert-manager
+  # CRDs in the cluster and tls.enabled=true. The chart stays namespaced: it
+  # creates namespaced Issuer and Certificate resources only. To use an external
+  # Issuer or ClusterIssuer, set tls.certManager.issuerRef.name; no issuer or
+  # self-signed CA resources are created in that case.
+  certManager:
+    enabled: false
+    # selfSigned: chart creates a SelfSigned Issuer, a CA Certificate, a CA
+    # Issuer and the server Certificate. The CA is written to ca.crt and mounted
+    # into /etc/openstor/certs/CAs so peers and clients can trust it.
+    # acme: chart creates an ACME Issuer (or uses issuerRef) and the server
+    # Certificate. Wildcard and per-pod headless DNS SANs require a DNS-01
+    # solver; HTTP-01 cannot issue wildcard certificates.
+    mode: selfSigned
+    certificate:
+      # Defaults to <fullname>-tls and <fullname>-tls respectively.
+      name: ""
+      secretName: ""
+      # Explicit SANs are required. Example for a release named "openstor" in
+      # namespace "openstor" with clusterDomain "cluster.local":
+      #   - openstor-openstor.openstor.svc.cluster.local
+      #   - openstor-openstor-headless.openstor.svc.cluster.local
+      #   - "*.openstor-openstor-headless.openstor.svc.cluster.local"
+      # The wildcard covers per-pod names such as pod 0. Wildcards and per-pod
+      # headless names require ACME DNS-01, not HTTP-01.
+      dnsNames: []
+      ipAddresses: []
+      commonName: ""
+      duration: 2160h
+      renewBefore: 360h
+      # Optional cert-manager Certificate spec.privateKey pass-through.
+      privateKey: {}
+      # Optional cert-manager Certificate spec.secretTemplate pass-through
+      # (labels/annotations for the generated TLS Secret).
+      secretTemplate: {}
+    # Optional existing cert-manager Issuer/ClusterIssuer reference. When name is
+    # set it takes precedence over the mode issuer creation settings below.
+    issuerRef:
+      name: ""
+      kind: Issuer
+      group: cert-manager.io
+    selfSigned:
+      # Set false only when using issuerRef.name (or to fail closed when the
+      # issuer reference is missing).
+      createIssuer: true
+      # Defaults below are derived from the release fullname.
+      issuerName: ""
+      caIssuerName: ""
+      ca:
+        name: ""
+        secretName: ""
+        commonName: ""
+        duration: 87600h
+        renewBefore: ""
+        privateKey: {}
+    acme:
+      # Set false only when using issuerRef.name (or to fail closed when the
+      # issuer reference is missing).
+      createIssuer: true
+      # Defaults below are derived from the release fullname.
+      issuerName: ""
+      # Required when creating an ACME Issuer. Not required with issuerRef.name.
+      email: ""
+      server: https://acme-v02.api.letsencrypt.org/directory
+      # Defaults to <fullname>-acme-account-key.
+      privateKeySecretRef: ""
+      # Optional cert-manager ACME Issuer spec.acme.solvers pass-through.
+      # Example DNS-01 wildcard solver:
+      #   - dns01:
+      #       cloudDNS:
+      #         project: my-project
+      #         serviceAccountSecretRef:
+      #           name: clouddns-service-account
+      #           key: service-account.json
+      solvers: []
 
 service:
   type: ClusterIP

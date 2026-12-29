@@ -1,4 +1,5 @@
 {{- include "openstor.validateTopology" . -}}
+{{- include "openstor.validateTLS" . -}}
 {{- $fullname := include "openstor.fullname" . -}}
 {{- $headless := include "openstor.headlessServiceName" . -}}
 {{- $scheme := include "openstor.scheme" . -}}
@@ -179,8 +180,24 @@ spec:
         - name: certs
           secret:
             secretName: {{ include "openstor.tlsSecretName" . }}
+            {{- if .Values.tls.certManager.enabled }}
+            items:
+              - key: tls.crt
+                path: public.crt
+              - key: tls.key
+                path: private.key
+            {{- end }}
         - name: certs-ca
+          {{- if .Values.tls.certManager.enabled }}
+          secret:
+            secretName: {{ include "openstor.tlsSecretName" . }}
+            optional: true
+            items:
+              - key: ca.crt
+                path: ca.crt
+          {{- else }}
           emptyDir: {}
+          {{- end }}
         {{- end }}
         {{- if not .Values.persistence.enabled }}
         {{- range $i := until $drives }}

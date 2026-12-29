@@ -21,6 +21,29 @@ Root credentials:
   OPENSTOR_ROOT_USER and OPENSTOR_ROOT_PASSWORD. Every server in the
   deployment must keep using the same saved credentials.
 
+{{- if .Values.tls.enabled }}
+TLS:
+{{- if .Values.tls.certManager.enabled }}
+  cert-manager Certificate "{{ include "openstor.certificateName" . }}" (mode: {{ .Values.tls.certManager.mode }})
+  writes Secret "{{ include "openstor.tlsSecretName" . }}" with tls.crt/tls.key
+  and ca.crt when the issuer provides a CA. The chart projects tls.crt to
+  public.crt, tls.key to private.key, and mounts ca.crt under CAs/.
+{{- if eq .Values.tls.certManager.mode "selfSigned" }}
+  Self-signed CA: clients and the separately deployed OpenStor Dashboard must
+  trust ca.crt from Secret "{{ include "openstor.selfSignedCASecretName" . }}" (or
+  ca.crt from the server Secret) if they connect directly to OpenStor.
+{{- else if eq .Values.tls.certManager.mode "acme" }}
+  ACME: wildcard and per-pod headless DNS SANs require a DNS-01 solver;
+  HTTP-01 cannot issue wildcard certificates. Dashboard (deployed separately,
+  not by this chart) can consume the same issued Secret/certificate if desired.
+{{- end }}
+{{- else }}
+  Server uses Secret "{{ .Values.tls.existingSecret }}" with keys public.crt
+  and private.key. The separately deployed OpenStor Dashboard can consume the
+  same certificate and CA if desired.
+{{- end }}
+{{- end }}
+
 Growing capacity:
   An initialized server pool cannot be resized. To add capacity, append a new
   pool by increasing server.pools; keep existing pools' replica and drive

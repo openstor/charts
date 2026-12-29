@@ -1,0 +1,41 @@
+{{- include "openstor.validateTLS" . -}}
+{{- if and .Values.tls.enabled .Values.tls.certManager.enabled }}
+{{- $cert := .Values.tls.certManager.certificate -}}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ include "openstor.certificateName" . }}
+  labels:
+    {{- include "openstor.labels" . | nindent 4 }}
+spec:
+  secretName: {{ include "openstor.certificateSecretName" . }}
+  {{- with $cert.duration }}
+  duration: {{ . | quote }}
+  {{- end }}
+  {{- with $cert.renewBefore }}
+  renewBefore: {{ . | quote }}
+  {{- end }}
+  {{- with $cert.commonName }}
+  commonName: {{ . | quote }}
+  {{- end }}
+  dnsNames:
+    {{- range $cert.dnsNames }}
+    - {{ . | quote }}
+    {{- end }}
+  {{- with $cert.ipAddresses }}
+  ipAddresses:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with $cert.privateKey }}
+  privateKey:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with $cert.secretTemplate }}
+  secretTemplate:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  issuerRef:
+    name: {{ include "openstor.certificateIssuerName" . }}
+    kind: {{ include "openstor.certificateIssuerKind" . }}
+    group: {{ include "openstor.certificateIssuerGroup" . }}
+{{- end }}

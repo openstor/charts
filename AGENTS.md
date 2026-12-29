@@ -14,6 +14,7 @@ This repository keeps the chart, `README.md`, and release tooling.
 - The server derives single-node FS and distributed Erasure from endpoint arguments; keep the unified `server.replicas`, `server.pools`, and `server.drivesPerNode` configuration.
 - An initialized server pool is immutable. Never render or document resizing an existing pool; capacity expansion appends a pool.
 - The chart must fail closed on invalid erasure topologies and missing required secrets.
+- Keep cert-manager integration optional and namespaced: never enable it by default, render only namespaced `Issuer`/`Certificate` resources, support referencing an existing `Issuer` or `ClusterIssuer` via `issuerRef`, and fail closed on invalid TLS/cert-manager combinations. Preserve the `tls.existingSecret` path.
 - Only reference images from the canonical registry (`ghcr.io/openstor/...`).
 - Always include the explicit `ghcr.io/` host in image references (`ghcr.io/openstor/openstor`). Never use hostless Docker Hub-style names or depend on Docker Hub publication.
 

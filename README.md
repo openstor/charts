@@ -111,6 +111,107 @@ The Secret is mounted at `/etc/openstor/certs`. Every pod needs a certificate va
 its pod DNS name, typically a wildcard certificate. Endpoint arguments and probes switch
 to HTTPS automatically.
 
+### cert-manager
+
+The chart has an optional cert-manager integration, disabled by default. It requires
+cert-manager CRDs in the cluster and `tls.enabled: true`, and is mutually exclusive with
+`tls.existingSecret`. The chart is namespaced and creates only namespaced `Issuer` and
+`Certificate` resources; reference an existing `Issuer` or `ClusterIssuer` through
+`tls.certManager.issuerRef` instead of creating cluster-scoped resources.
+
+cert-manager writes `tls.crt`, `tls.key`, and (when the issuer provides one) `ca.crt`.
+The chart projects the generated Secret into the server certs directory as
+`public.crt` from `tls.crt`, `private.key` from `tls.key`, and mounts `ca.crt` under
+`/etc/openstor/certs/CAs`. The existing `tls.existingSecret` path is unchanged.
+
+#### Self-signed with a local CA
+
+`mode: selfSigned` renders a `SelfSigned` Issuer, a self-signed CA `Certificate` and
+Secret, a CA `Issuer`, and the server `Certificate`. The server certificate Secret
+includes `ca.crt`, which is mounted into `CAs/` for peer trust.
+
+```yaml
+tls:
+  enabled: true
+  certManager:
+    enabled: true
+    mode: selfSigned
+    certificate:
+      dnsNames:
+        - openstor-openstor.openstor.svc.cluster.local
+        - openstor-openstor-headless.openstor.svc.cluster.local
+        - "*.openstor-openstor-headless.openstor.svc.cluster.local"
+```
+
+The wildcard covers per-pod headless names such as
+`openstor-openstor-0.openstor-openstor-headless.openstor.svc.cluster.local`. Clients that
+connect directly to OpenStor must trust `ca.crt` from the server Secret (or the CA
+Secret, default `<release>-openstor-ca`). The separately deployed OpenStor Dashboard can
+consume the same certificate/CA through its own `--tls-cert`, `--tls-key`, `--s3-ca`,
+and `--admin-ca` flags; this chart does not deploy dashboard resources.
+
+#### ACME
+
+`mode: acme` renders an ACME `Issuer` and the server `Certificate`. Set
+`tls.certManager.certificate.dnsNames` explicitly. Wildcard and per-pod/headless DNS SANs
+require a DNS-01 solver; HTTP-01 cannot issue wildcard certificates. Add the exact
+per-pod or headless names you need to `dnsNames` and configure a DNS-01 solver for their
+zone:
+
+```yaml
+tls:
+  enabled: true
+  certManager:
+    enabled: true
+    mode: acme
+    acme:
+      email: ops@example.com
+      server: https://acme-v02.api.letsencrypt.org/directory
+      privateKeySecretRef: openstor-acme-account-key
+      solvers:
+        - dns01:
+            cloudDNS:
+              project: my-project
+              serviceAccountSecretRef:
+                name: clouddns-service-account
+                key: service-account.json
+    certificate:
+      dnsNames:
+        - s3.example.com
+        - "*.s3.example.com"
+        - "*.openstor-headless.openstor.svc.cluster.local"
+```
+
+A public ACME CA such as Let's Encrypt cannot validate cluster-local
+`.svc.cluster.local` names. Use `selfSigned` for internal distributed peer certificates,
+or only list per-pod/headless names when your ACME server and DNS can actually validate
+them (for example with split-horizon DNS or an internal ACME endpoint). HTTP-01 is only
+usable for non-wildcard, externally reachable names.
+
+To use an existing issuer (for example an externally managed `ClusterIssuer` or a
+cloud DNS-01 issuer), set `issuerRef` and omit `acme.email`; the chart then renders only
+the server `Certificate`:
+
+```yaml
+tls:
+  enabled: true
+  certManager:
+    enabled: true
+    mode: acme
+    issuerRef:
+      name: letsencrypt-dns01
+      kind: ClusterIssuer
+    certificate:
+      dnsNames:
+        - s3.example.com
+        - "*.s3.example.com"
+```
+
+The chart fails closed when `tls.enabled` is false with cert-manager enabled, when
+`tls.existingSecret` and cert-manager are both set, when the mode is invalid, when
+`dnsNames` is empty, or when an ACME issuer would be created without `email` or an
+`issuerRef.name`.
+
 ## Upgrades
 
 `updateStrategy.type` defaults to `OnDelete`. OpenStor requires the same version on all
@@ -142,6 +243,7 @@ repository's runbook. The migrator already refuses to convert any drive that con
 ```sh
 helm lint charts/openstor --set auth.existingSecret=openstor-root
 helm template test charts/openstor --set auth.existingSecret=openstor-root
+python3 -m unittest discover -s tests/chart -p 'test_*.py' -v
 ```
 
 Chart versions are released from tags `v<major>.<minor>.<patch>` and pushed to
