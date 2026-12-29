@@ -15,6 +15,7 @@ This repository keeps the chart, `README.md`, and release tooling.
 - An initialized server pool is immutable. Never render or document resizing an existing pool; capacity expansion appends a pool.
 - The chart must fail closed on invalid erasure topologies and missing required secrets.
 - Only reference images from the canonical registry (`ghcr.io/openstor/...`).
+- Always include the explicit `ghcr.io/` host in image references (`ghcr.io/openstor/openstor`). Never use hostless Docker Hub-style names or depend on Docker Hub publication.
 
 ## Release rules
 
