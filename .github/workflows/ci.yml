@@ -33,6 +33,16 @@ jobs:
           --set tls.enabled=true
           --set tls.existingSecret=openstor-tls
           > /dev/null
+      - name: Render Console management listener with TLS
+        run: >
+          helm template test charts/openstor
+          --set auth.existingSecret=openstor-root
+          --set console.enabled=true
+          --set console.publicURL=https://console.example.com
+          --set console.s3PublicURL=https://s3.example.com
+          --set tls.enabled=true
+          --set tls.existingSecret=openstor-tls
+          > /dev/null
       - name: Render single-node FS
         run: >
           helm template test charts/openstor

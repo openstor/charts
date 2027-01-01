@@ -7,8 +7,28 @@ Topology:
   total pods:      {{ mul (int .Values.server.pools) (int .Values.server.replicas) }}
   scheme:          {{ include "openstor.scheme" . }}
 
-S3 endpoint (in-cluster):
+S3 endpoint (in-cluster; no Admin or Console):
   {{ include "openstor.scheme" . }}://{{ include "openstor.fullname" . }}.{{ .Release.Namespace }}.svc.{{ .Values.clusterDomain }}:{{ .Values.service.port }}
+
+{{- if .Values.console.enabled }}
+Admin + Console endpoint (in-cluster):
+  {{ include "openstor.scheme" . }}://{{ include "openstor.consoleServiceName" . }}.{{ .Release.Namespace }}.svc.{{ .Values.clusterDomain }}:{{ .Values.console.service.port }}
+{{- if .Values.console.publicURL }}
+Public Console origin:
+  {{ .Values.console.publicURL }}
+{{- end }}
+  The dedicated Console Service always selects
+  statefulset.kubernetes.io/pod-name={{ include "openstor.fullname" . }}-0.
+  OIDC transactions and node-local management tasks require this fixed
+  endpoint. Do not load-balance browser requests across server pods; Ingress
+  session affinity is not distributed session state.
+  Session duration:        {{ .Values.console.sessionDuration }} seconds
+  Max sessions per parent: {{ .Values.console.maxSessionsPerParent }}
+{{- else }}
+Admin + Console:
+  Disabled. Set console.enabled=true with publicURL and s3PublicURL, plus
+  direct TLS or explicit trusted proxies, to enable the management listener.
+{{- end }}
 
 Health probes:
   liveness/startup: /openstor/health/live
@@ -29,18 +49,15 @@ TLS:
   and ca.crt when the issuer provides a CA. The chart projects tls.crt to
   public.crt, tls.key to private.key, and mounts ca.crt under CAs/.
 {{- if eq .Values.tls.certManager.mode "selfSigned" }}
-  Self-signed CA: clients and the separately deployed OpenStor Dashboard must
-  trust ca.crt from Secret "{{ include "openstor.selfSignedCASecretName" . }}" (or
-  ca.crt from the server Secret) if they connect directly to OpenStor.
-{{- else if eq .Values.tls.certManager.mode "acme" }}
-  ACME: wildcard and per-pod headless DNS SANs require a DNS-01 solver;
-  HTTP-01 cannot issue wildcard certificates. Dashboard (deployed separately,
-  not by this chart) can consume the same issued Secret/certificate if desired.
+  Self-signed CA: direct S3/Admin/Console clients must trust ca.crt from
+  Secret "{{ include "openstor.selfSignedCASecretName" . }}" (or ca.crt from the
+  server Secret). Include Console Service/public DNS names in the certificate
+  when using direct Console TLS. Public ACME belongs at the Gateway/Ingress.
 {{- end }}
 {{- else }}
   Server uses Secret "{{ .Values.tls.existingSecret }}" with keys public.crt
-  and private.key. The separately deployed OpenStor Dashboard can consume the
-  same certificate and CA if desired.
+  and private.key for S3 and, when enabled, the Admin + Console listener.
+  The certificate must cover every direct-access DNS name clients use.
 {{- end }}
 {{- end }}
 

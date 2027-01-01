@@ -1,0 +1,25 @@
+{{- include "openstor.validateConsole" . -}}
+{{- if .Values.console.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "openstor.consoleServiceName" . }}
+  labels:
+    {{- include "openstor.labels" . | nindent 4 }}
+  {{- with .Values.console.service.annotations }}
+  annotations:
+    {{- range $key, $value := . }}
+    {{ $key }}: {{ $value | toString | quote }}
+    {{- end }}
+  {{- end }}
+spec:
+  type: {{ .Values.console.service.type }}
+  selector:
+    {{- include "openstor.selectorLabels" . | nindent 4 }}
+    statefulset.kubernetes.io/pod-name: {{ include "openstor.fullname" . }}-0
+  ports:
+    - name: console
+      port: {{ int .Values.console.service.port }}
+      targetPort: console
+      protocol: TCP
+{{- end }}

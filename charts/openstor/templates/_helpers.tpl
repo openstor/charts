@@ -22,6 +22,13 @@ Fully qualified app name.
 {{- end -}}
 
 {{/*
+Dedicated Console Service and Ingress name.
+*/}}
+{{- define "openstor.consoleServiceName" -}}
+{{- printf "%s-console" (include "openstor.fullname" .) | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{/*
 Chart label value.
 */}}
 {{- define "openstor.chart" -}}
@@ -116,26 +123,13 @@ selfSigned issuer, CA certificate, CA secret and CA issuer names.
 {{- end -}}
 
 {{/*
-ACME issuer and account key secret names.
-*/}}
-{{- define "openstor.acmeIssuerName" -}}
-{{- default (printf "%s-acme" (include "openstor.fullname" .)) .Values.tls.certManager.acme.issuerName -}}
-{{- end -}}
-
-{{- define "openstor.acmePrivateKeySecretName" -}}
-{{- default (printf "%s-acme-account-key" (include "openstor.fullname" .)) .Values.tls.certManager.acme.privateKeySecretRef -}}
-{{- end -}}
-
-{{/*
 IssuerRef used by the server Certificate.
 */}}
 {{- define "openstor.certificateIssuerName" -}}
 {{- if .Values.tls.certManager.issuerRef.name -}}
 {{- .Values.tls.certManager.issuerRef.name -}}
-{{- else if eq .Values.tls.certManager.mode "selfSigned" -}}
-{{- include "openstor.selfSignedCAIssuerName" . -}}
 {{- else -}}
-{{- include "openstor.acmeIssuerName" . -}}
+{{- include "openstor.selfSignedCAIssuerName" . -}}
 {{- end -}}
 {{- end -}}
 
@@ -169,8 +163,8 @@ Fail closed on invalid TLS and cert-manager combinations.
 {{- fail "tls.existingSecret and tls.certManager.enabled are mutually exclusive" -}}
 {{- end -}}
 {{- $mode := $cm.mode -}}
-{{- if not (or (eq $mode "selfSigned") (eq $mode "acme")) -}}
-{{- fail (printf "tls.certManager.mode must be selfSigned or acme, got %q" $mode) -}}
+{{- if ne $mode "selfSigned" -}}
+{{- fail (printf "tls.certManager.mode must be selfSigned; internal ACME is not supported, got %q" $mode) -}}
 {{- end -}}
 {{- if not (kindIs "slice" $cm.certificate.dnsNames) -}}
 {{- fail "tls.certManager.certificate.dnsNames must be a list of DNS names" -}}
@@ -183,16 +177,6 @@ Fail closed on invalid TLS and cert-manager combinations.
 {{- if not (or (eq $kind "Issuer") (eq $kind "ClusterIssuer")) -}}
 {{- fail "tls.certManager.issuerRef.kind must be Issuer or ClusterIssuer" -}}
 {{- end -}}
-{{- else if eq $mode "acme" -}}
-{{- if not $cm.acme.createIssuer -}}
-{{- fail "tls.certManager.issuerRef.name is required when tls.certManager.acme.createIssuer is false" -}}
-{{- end -}}
-{{- if not $cm.acme.email -}}
-{{- fail "tls.certManager.acme.email is required when tls.certManager.acme.createIssuer is true" -}}
-{{- end -}}
-{{- if not $cm.acme.server -}}
-{{- fail "tls.certManager.acme.server is required when tls.certManager.acme.createIssuer is true" -}}
-{{- end -}}
 {{- else -}}
 {{- if not $cm.selfSigned.createIssuer -}}
 {{- fail "tls.certManager.issuerRef.name is required when tls.certManager.selfSigned.createIssuer is false" -}}
@@ -201,6 +185,67 @@ Fail closed on invalid TLS and cert-manager combinations.
 {{- else -}}
 {{- if and $tls.enabled (not $tls.existingSecret) -}}
 {{- fail "tls.existingSecret is required when tls.enabled is true" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Fail closed on an inaccessible or insecure Console configuration.
+*/}}
+{{- define "openstor.validateConsole" -}}
+{{- $console := .Values.console -}}
+{{- if and $console.ingress.enabled (not $console.enabled) -}}
+{{- fail "console.ingress.enabled requires console.enabled=true" -}}
+{{- end -}}
+{{- if $console.enabled -}}
+{{- if not $console.publicURL -}}
+{{- fail "console.publicURL is required when console.enabled=true" -}}
+{{- end -}}
+{{- if not $console.s3PublicURL -}}
+{{- fail "console.s3PublicURL is required when console.enabled=true" -}}
+{{- end -}}
+{{- if $console.ingress.enabled -}}
+{{- if or (not (kindIs "slice" $console.ingress.hosts)) (eq (len $console.ingress.hosts) 0) -}}
+{{- fail "console.ingress.hosts must contain a non-empty host with at least one non-empty path" -}}
+{{- end -}}
+{{- range $host := $console.ingress.hosts -}}
+{{- if or (not $host.host) (not (kindIs "slice" $host.paths)) (eq (len $host.paths) 0) -}}
+{{- fail "console.ingress.hosts must contain a non-empty host with at least one non-empty path" -}}
+{{- end -}}
+{{- range $path := $host.paths -}}
+{{- if not $path.path -}}
+{{- fail "console.ingress.hosts must contain a non-empty host with at least one non-empty path" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $consolePort := int $console.port -}}
+{{- if or (lt $consolePort 1) (gt $consolePort 65535) -}}
+{{- fail "console.port must be between 1 and 65535" -}}
+{{- end -}}
+{{- if eq $consolePort (int $.Values.server.port) -}}
+{{- fail "console.port must differ from server.port" -}}
+{{- end -}}
+{{- $sessionDuration := int $console.sessionDuration -}}
+{{- if or (lt $sessionDuration 900) (gt $sessionDuration 43200) -}}
+{{- fail "console.sessionDuration must be an integer between 900 and 43200 seconds" -}}
+{{- end -}}
+{{- $maxSessions := int $console.maxSessionsPerParent -}}
+{{- if or (lt $maxSessions 1) (gt $maxSessions 1024) -}}
+{{- fail "console.maxSessionsPerParent must be an integer between 1 and 1024" -}}
+{{- end -}}
+{{- if not (kindIs "slice" $console.trustedProxies) -}}
+{{- fail "console.trustedProxies must be a list of literal IP addresses or CIDR prefixes" -}}
+{{- end -}}
+{{- $behindProxy := gt (len $console.trustedProxies) 0 -}}
+{{- if and (not $.Values.tls.enabled) (not $behindProxy) -}}
+{{- fail "console.trustedProxies and console.publicURL are required for a cleartext non-loopback Console; alternatively enable tls.enabled" -}}
+{{- end -}}
+{{- if and $console.publicURL (not (regexMatch `^https://(\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?/?$` $console.publicURL)) -}}
+{{- fail "console.publicURL must use https:// with a bare origin host (no path/query/fragment)" -}}
+{{- end -}}
+{{- if and $console.s3PublicURL (not (regexMatch `^https://(\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?/?$` $console.s3PublicURL)) -}}
+{{- fail "console.s3PublicURL must use https:// with a bare origin host (no path/query/fragment)" -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

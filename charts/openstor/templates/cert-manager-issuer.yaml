@@ -45,23 +45,6 @@ metadata:
 spec:
   ca:
     secretName: {{ include "openstor.selfSignedCASecretName" . }}
-{{- else if eq .Values.tls.certManager.mode "acme" }}
-apiVersion: cert-manager.io/v1
-kind: Issuer
-metadata:
-  name: {{ include "openstor.acmeIssuerName" . }}
-  labels:
-    {{- include "openstor.labels" . | nindent 4 }}
-spec:
-  acme:
-    email: {{ .Values.tls.certManager.acme.email | quote }}
-    server: {{ .Values.tls.certManager.acme.server | quote }}
-    privateKeySecretRef:
-      name: {{ include "openstor.acmePrivateKeySecretName" . }}
-    {{- with .Values.tls.certManager.acme.solvers }}
-    solvers:
-      {{- toYaml . | nindent 6 }}
-    {{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

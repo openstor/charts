@@ -35,6 +35,44 @@ server:
   extraArgs: []
   extraEnv: []
 
+# Optional native management listener. It serves the Admin API and embedded
+# Console UI/API in the same OpenStor server process. The S3 listener never
+# serves Admin or Console.
+console:
+  enabled: false
+  port: 9001
+  # Stable browser origin for the Admin API and Console. Required when enabled.
+  publicURL: ""
+  # Stable browser-direct S3/STS origin, also used for presigned sharing links.
+  # Required when enabled; it must be reachable directly by browsers.
+  s3PublicURL: ""
+  # Literal proxy IPs/CIDRs. Required with publicURL for a cleartext,
+  # non-loopback Console behind a Gateway/Ingress that terminates public TLS.
+  trustedProxies: []
+  # Requested Console/STS session lifetime in seconds (OPENSTOR_CONSOLE_SESSION_DURATION).
+  # The server accepts 900-43200 seconds.
+  sessionDuration: 3600
+  # Maximum active temporary credentials per parent (OPENSTOR_IAM_MAX_SESSIONS_PER_PARENT).
+  # The server accepts 1-1024.
+  maxSessionsPerParent: 64
+  service:
+    type: ClusterIP
+    port: 9001
+    annotations: {}
+  ingress:
+    enabled: false
+    className: ""
+    annotations: {}
+    hosts: []
+    # - host: console.example.com
+    #   paths:
+    #     - path: /
+    #       pathType: Prefix
+    tls: []
+    # - secretName: console-public-tls
+    #   hosts:
+    #     - console.example.com
+
 persistence:
   # Persistent drives per pod. Set false only for disposable test deployments
   # (uses emptyDir and loses data when a pod is removed).
@@ -61,12 +99,10 @@ tls:
   # self-signed CA resources are created in that case.
   certManager:
     enabled: false
-    # selfSigned: chart creates a SelfSigned Issuer, a CA Certificate, a CA
-    # Issuer and the server Certificate. The CA is written to ca.crt and mounted
-    # into /etc/openstor/certs/CAs so peers and clients can trust it.
-    # acme: chart creates an ACME Issuer (or uses issuerRef) and the server
-    # Certificate. Wildcard and per-pod headless DNS SANs require a DNS-01
-    # solver; HTTP-01 cannot issue wildcard certificates.
+    # selfSigned is the only internal mode: the chart creates a SelfSigned
+    # Issuer, a CA Certificate, a CA Issuer and the server Certificate. The CA
+    # is mounted into /etc/openstor/certs/CAs so peers and clients can trust it.
+    # Public ACME termination belongs at the external Gateway/Ingress.
     mode: selfSigned
     certificate:
       # Defaults to <fullname>-tls and <fullname>-tls respectively.
@@ -77,8 +113,8 @@ tls:
       #   - openstor-openstor.openstor.svc.cluster.local
       #   - openstor-openstor-headless.openstor.svc.cluster.local
       #   - "*.openstor-openstor-headless.openstor.svc.cluster.local"
-      # The wildcard covers per-pod names such as pod 0. Wildcards and per-pod
-      # headless names require ACME DNS-01, not HTTP-01.
+      # The wildcard covers per-pod names such as pod 0. Include the Console
+      # Service DNS name when Console uses this certificate for direct TLS.
       dnsNames: []
       ipAddresses: []
       commonName: ""
@@ -109,27 +145,6 @@ tls:
         duration: 87600h
         renewBefore: ""
         privateKey: {}
-    acme:
-      # Set false only when using issuerRef.name (or to fail closed when the
-      # issuer reference is missing).
-      createIssuer: true
-      # Defaults below are derived from the release fullname.
-      issuerName: ""
-      # Required when creating an ACME Issuer. Not required with issuerRef.name.
-      email: ""
-      server: https://acme-v02.api.letsencrypt.org/directory
-      # Defaults to <fullname>-acme-account-key.
-      privateKeySecretRef: ""
-      # Optional cert-manager ACME Issuer spec.acme.solvers pass-through.
-      # Example DNS-01 wildcard solver:
-      #   - dns01:
-      #       cloudDNS:
-      #         project: my-project
-      #         serviceAccountSecretRef:
-      #           name: clouddns-service-account
-      #           key: service-account.json
-      solvers: []
-
 service:
   type: ClusterIP
   port: 9000

@@ -168,67 +168,7 @@ class SelfSignedTest(unittest.TestCase):
             self.assertEqual(probes[probe]["httpGet"]["scheme"], "HTTPS")
 
 
-class AcmeTest(unittest.TestCase):
-    def test_acme_renders_issuer_certificate_and_solvers(self):
-        resources = render(
-            "--set",
-            "tls.enabled=true",
-            "--set",
-            "tls.certManager.enabled=true",
-            "--set",
-            "tls.certManager.mode=acme",
-            "--set",
-            "tls.certManager.acme.email=ops@example.com",
-            "--set",
-            "tls.certManager.acme.server=https://acme-staging-v02.api.letsencrypt.org/directory",
-            "--set-json",
-            'tls.certManager.acme.solvers=[{"dns01":{"cloudDNS":{"project":"my-project","serviceAccountSecretRef":{"name":"clouddns","key":"sa.json"}}}}]',
-            "--set-json",
-            'tls.certManager.certificate.dnsNames=["s3.example.com","*.s3.example.com"]',
-        )
-        cm = cert_manager_resources(resources)
-        self.assertEqual(len(cm), 2)
-
-        issuer = find_resource(resources, "Issuer", "test-openstor-acme")
-        self.assertEqual(
-            issuer["spec"]["acme"],
-            {
-                "email": "ops@example.com",
-                "server": "https://acme-staging-v02.api.letsencrypt.org/directory",
-                "privateKeySecretRef": {"name": "test-openstor-acme-account-key"},
-                "solvers": [
-                    {
-                        "dns01": {
-                            "cloudDNS": {
-                                "project": "my-project",
-                                "serviceAccountSecretRef": {
-                                    "name": "clouddns",
-                                    "key": "sa.json",
-                                },
-                            }
-                        }
-                    }
-                ],
-            },
-        )
-
-        leaf = find_resource(resources, "Certificate", "test-openstor-tls")
-        self.assertEqual(
-            leaf["spec"]["dnsNames"],
-            ["s3.example.com", "*.s3.example.com"],
-        )
-        self.assertEqual(
-            leaf["spec"]["issuerRef"],
-            {"name": "test-openstor-acme", "kind": "Issuer", "group": "cert-manager.io"},
-        )
-        self.assertEqual(
-            volume(resources, "certs")["secret"]["items"],
-            [
-                {"key": "tls.crt", "path": "public.crt"},
-                {"key": "tls.key", "path": "private.key"},
-            ],
-        )
-
+class ExistingIssuerTest(unittest.TestCase):
     def test_external_cluster_issuer_reference_creates_only_certificate(self):
         resources = render(
             "--set",
@@ -236,9 +176,9 @@ class AcmeTest(unittest.TestCase):
             "--set",
             "tls.certManager.enabled=true",
             "--set",
-            "tls.certManager.mode=acme",
+            "tls.certManager.mode=selfSigned",
             "--set",
-            "tls.certManager.issuerRef.name=letsencrypt-prod",
+            "tls.certManager.issuerRef.name=internal-ca",
             "--set",
             "tls.certManager.issuerRef.kind=ClusterIssuer",
             "--set-json",
@@ -249,7 +189,7 @@ class AcmeTest(unittest.TestCase):
         leaf = cm[0]
         self.assertEqual(
             leaf["spec"]["issuerRef"],
-            {"name": "letsencrypt-prod", "kind": "ClusterIssuer", "group": "cert-manager.io"},
+            {"name": "internal-ca", "kind": "ClusterIssuer", "group": "cert-manager.io"},
         )
 
     def test_external_self_signed_issuer_reference_allows_custom_secret_names(self):
@@ -316,20 +256,22 @@ class NegativeValidationTest(unittest.TestCase):
             "tls.existingSecret and tls.certManager.enabled are mutually exclusive",
         )
 
-    def test_invalid_mode(self):
-        self.assert_render_fails(
-            [
-                "--set",
-                "tls.enabled=true",
-                "--set",
-                "tls.certManager.enabled=true",
-                "--set",
-                "tls.certManager.mode=not-a-mode",
-                "--set-json",
-                'tls.certManager.certificate.dnsNames=["openstor.example.com"]',
-            ],
-            "tls.certManager.mode must be selfSigned or acme",
-        )
+    def test_only_self_signed_mode_is_accepted(self):
+        for mode in ("not-a-mode", "acme"):
+            with self.subTest(mode=mode):
+                self.assert_render_fails(
+                    [
+                        "--set",
+                        "tls.enabled=true",
+                        "--set",
+                        "tls.certManager.enabled=true",
+                        "--set",
+                        f"tls.certManager.mode={mode}",
+                        "--set-json",
+                        'tls.certManager.certificate.dnsNames=["openstor.example.com"]',
+                    ],
+                    "tls.certManager.mode must be selfSigned",
+                )
 
     def test_self_signed_requires_dns_names(self):
         self.assert_render_fails(
@@ -342,55 +284,6 @@ class NegativeValidationTest(unittest.TestCase):
                 "tls.certManager.mode=selfSigned",
             ],
             "tls.certManager.certificate.dnsNames must contain at least one DNS name",
-        )
-
-    def test_acme_requires_dns_names(self):
-        self.assert_render_fails(
-            [
-                "--set",
-                "tls.enabled=true",
-                "--set",
-                "tls.certManager.enabled=true",
-                "--set",
-                "tls.certManager.mode=acme",
-                "--set",
-                "tls.certManager.acme.email=ops@example.com",
-            ],
-            "tls.certManager.certificate.dnsNames must contain at least one DNS name",
-        )
-
-    def test_acme_issuer_requires_email(self):
-        self.assert_render_fails(
-            [
-                "--set",
-                "tls.enabled=true",
-                "--set",
-                "tls.certManager.enabled=true",
-                "--set",
-                "tls.certManager.mode=acme",
-                "--set-json",
-                'tls.certManager.certificate.dnsNames=["s3.example.com"]',
-            ],
-            "tls.certManager.acme.email is required",
-        )
-
-    def test_acme_create_issuer_disabled_requires_issuer_ref(self):
-        self.assert_render_fails(
-            [
-                "--set",
-                "tls.enabled=true",
-                "--set",
-                "tls.certManager.enabled=true",
-                "--set",
-                "tls.certManager.mode=acme",
-                "--set",
-                "tls.certManager.acme.createIssuer=false",
-                "--set",
-                "tls.certManager.acme.email=ops@example.com",
-                "--set-json",
-                'tls.certManager.certificate.dnsNames=["s3.example.com"]',
-            ],
-            "tls.certManager.issuerRef.name is required when tls.certManager.acme.createIssuer is false",
         )
 
     def test_self_signed_create_issuer_disabled_requires_issuer_ref(self):
@@ -418,7 +311,7 @@ class NegativeValidationTest(unittest.TestCase):
                 "--set",
                 "tls.certManager.enabled=true",
                 "--set",
-                "tls.certManager.mode=acme",
+                "tls.certManager.mode=selfSigned",
                 "--set",
                 "tls.certManager.issuerRef.name=my-issuer",
                 "--set",

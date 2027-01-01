@@ -1,5 +1,6 @@
 {{- include "openstor.validateTopology" . -}}
 {{- include "openstor.validateTLS" . -}}
+{{- include "openstor.validateConsole" . -}}
 {{- $fullname := include "openstor.fullname" . -}}
 {{- $headless := include "openstor.headlessServiceName" . -}}
 {{- $scheme := include "openstor.scheme" . -}}
@@ -83,9 +84,17 @@ spec:
             - server
             - --address
             - ":{{ $port }}"
+            {{- if .Values.console.enabled }}
+            - --console-address
+            - ":{{ int .Values.console.port }}"
+            {{- end }}
             {{- if .Values.tls.enabled }}
             - --certs-dir
             - /etc/openstor/certs
+            {{- if .Values.console.enabled }}
+            - --console-certs-dir
+            - /etc/openstor/certs
+            {{- end }}
             {{- end }}
             {{- range .Values.server.extraArgs }}
             - {{ . | quote }}
@@ -119,6 +128,24 @@ spec:
             - name: OPENSTOR_DOMAIN
               value: {{ .Values.server.domain | quote }}
             {{- end }}
+            {{- if .Values.console.enabled }}
+            {{- with .Values.console.publicURL }}
+            - name: OPENSTOR_CONSOLE_PUBLIC_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.console.s3PublicURL }}
+            - name: OPENSTOR_CONSOLE_S3_PUBLIC_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.console.trustedProxies }}
+            - name: OPENSTOR_CONSOLE_TRUSTED_PROXIES
+              value: {{ join "," . | quote }}
+            {{- end }}
+            - name: OPENSTOR_CONSOLE_SESSION_DURATION
+              value: {{ int .Values.console.sessionDuration | quote }}
+            - name: OPENSTOR_IAM_MAX_SESSIONS_PER_PARENT
+              value: {{ int .Values.console.maxSessionsPerParent | quote }}
+            {{- end }}
             {{- with .Values.server.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -126,6 +153,11 @@ spec:
             - name: s3
               containerPort: {{ $port }}
               protocol: TCP
+            {{- if .Values.console.enabled }}
+            - name: console
+              containerPort: {{ int .Values.console.port }}
+              protocol: TCP
+            {{- end }}
           startupProbe:
             httpGet:
               path: /openstor/health/live
