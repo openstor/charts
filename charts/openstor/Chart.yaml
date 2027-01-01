@@ -2,8 +2,8 @@ apiVersion: v2
 name: openstor
 description: OpenStor S3-compatible object storage server (single-node FS or multi-node distributed Erasure)
 type: application
-version: 1.1.0
-appVersion: "RELEASE.2027-01-01T02-29-21Z"
+version: 1.2.0
+appVersion: "RELEASE.2027-01-01T05-24-40Z"
 home: https://github.com/openstor/openstor
 sources:
   - https://github.com/openstor/openstor
